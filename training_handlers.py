@@ -19,7 +19,10 @@ from telegram.ext import ContextTypes
 from utils import sentences as sentences_lib
 from utils import verbs as verbs_lib
 from utils.database import add_points, get_intro_seen, mark_intro_seen
+from utils.roots import root_letters
 from utils.tts import generate_audio
+
+VERBS_PER_PAGE = 8
 
 
 async def _send_voice(update, context, audio_path):
@@ -52,19 +55,34 @@ def _menu_kb(extra_rows, back_cb="menu_main"):
 
 
 def render_verb_card_text(verb):
-    """Текст карточки глагола (используется из карточки корня)."""
+    """Текст карточки глагола (используется из каталога и карточки корня)."""
     p = verb["present"]
+    tr = verb.get("trans", {})
+    ptr = tr.get("present", {})
     binyan = BINYAN_NAMES.get(verb.get("binyan"), verb.get("binyan", ""))
+    inf_tr = tr.get("infinitive")
+    head = verb["infinitive"] + (f" ({inf_tr})" if inf_tr else "")
+
+    def f(he, t):
+        return f"{he} ({t})" if t else he
+
     lines = [
-        f"🏛 **Глагол: {verb['infinitive']}**",
+        f"🏛 **Глагол: {head}**",
         f"📖 {verb['meaning']}",
-        f"🌱 Корень: {verb['root']}",
-        f"🔧 {binyan}",
+        f"🔧 {binyan} · 🌱 Корень: {verb['root']}",
         "",
         "**Настоящее время:**",
-        f"👨 он: {p['male_sg']}   👩 она: {p['female_sg']}",
-        f"👬 они (м.): {p['male_pl']}   👭 они (ж.): {p['female_pl']}",
     ]
+    if p["male_sg"] == p["female_sg"]:
+        # одинаковое написание м.р./ж.р.
+        lines.append(
+            f"👨/👩 {p['male_sg']} ({ptr.get('male_sg','')} м. / {ptr.get('female_sg','')} ж.) ⚠️"
+        )
+        lines.append(f"👬 они (м.): {f(p['male_pl'], ptr.get('male_pl'))}   👭 они (ж.): {f(p['female_pl'], ptr.get('female_pl'))}")
+        lines.append("⚠️ м.р. и ж.р. пишутся одинаково — различается только произношение.")
+    else:
+        lines.append(f"👨 он: {f(p['male_sg'], ptr.get('male_sg'))}   👩 она: {f(p['female_sg'], ptr.get('female_sg'))}")
+        lines.append(f"👬 они (м.): {f(p['male_pl'], ptr.get('male_pl'))}   👭 они (ж.): {f(p['female_pl'], ptr.get('female_pl'))}")
     if verb.get("examples"):
         ex = verb["examples"][0]
         lines.append("")
@@ -112,6 +130,66 @@ async def _show_intro_or_start(update, context, intro_key, intro_text, start_cb)
 
 
 # ===== ГЛАГОЛЫ =====
+
+async def _show_verbs_menu(update, context):
+    kb = _menu_kb([
+        [InlineKeyboardButton("📇 Карточки глаголов", callback_data="vrb_list_0")],
+        [InlineKeyboardButton("🏋 Тренировка", callback_data="vrb_start")],
+    ])
+    await update.callback_query.edit_message_text(
+        "🏛 **Глаголы**\n\nВыбери: карточки со всеми формами или тренировку.",
+        reply_markup=kb,
+        parse_mode="Markdown",
+    )
+
+
+async def _show_verbs_list(update, context, page):
+    verbs = verbs_lib.load_verbs()
+    total = len(verbs)
+    pages = max(1, (total + VERBS_PER_PAGE - 1) // VERBS_PER_PAGE)
+    page = max(0, min(page, pages - 1))
+    start = page * VERBS_PER_PAGE
+    chunk = list(enumerate(verbs))[start:start + VERBS_PER_PAGE]
+
+    kb = []
+    for idx, v in chunk:
+        label = f"{v['infinitive']} — {v['meaning']}"
+        if len(label) > 45:
+            label = label[:42] + "…"
+        kb.append([InlineKeyboardButton(label, callback_data=f"vcard_{idx}_{page}")])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("◀", callback_data=f"vrb_list_{page - 1}"))
+    nav.append(InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="vrb_list_0"))
+    if page < pages - 1:
+        nav.append(InlineKeyboardButton("▶", callback_data=f"vrb_list_{page + 1}"))
+    kb.append(nav)
+    kb.append([InlineKeyboardButton("🔙 Назад", callback_data="verbs_menu")])
+
+    await update.callback_query.edit_message_text(
+        f"📇 **Карточки глаголов** · {start + 1}–{start + len(chunk)} из {total}",
+        reply_markup=InlineKeyboardMarkup(kb),
+        parse_mode="Markdown",
+    )
+
+
+async def _show_verb_card(update, context, idx, page):
+    verbs = verbs_lib.load_verbs()
+    if idx < 0 or idx >= len(verbs):
+        return
+    verb = verbs[idx]
+    letters = root_letters(verb["root"])
+    text = render_verb_card_text(verb)
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔊 Озвучить инфинитив", callback_data=f"vrb_audio_{letters}")],
+        [InlineKeyboardButton("🌱 К корню", callback_data=f"root_show_{letters}")],
+        [InlineKeyboardButton("🏋 Тренировать глаголы", callback_data="vrb_start"),
+         InlineKeyboardButton("🔙 К списку", callback_data=f"vrb_list_{page}")],
+        [InlineKeyboardButton("🔙 В меню", callback_data="menu_main")],
+    ])
+    await update.callback_query.edit_message_text(text, reply_markup=kb, parse_mode="Markdown")
+
 
 async def _start_verbs(update, context):
     context.user_data["vrb"] = {
@@ -413,10 +491,38 @@ async def training_cb(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.callback_query.message.reply_text(f"Не удалось озвучить: {e}")
         return
 
-    # --- вход в модули (с вводным экраном) ---
+    # --- вход в модуль «Глаголы»: вводный экран -> экран выбора ---
     if data == "menu_verbs":
-        await _show_intro_or_start(update, context, "verbs_intro", VERB_INTRO_TEXT, "vrb_start")
+        await update.callback_query.answer()
+        user_id = update.effective_user.id
+        if not get_intro_seen(user_id, "verbs_intro"):
+            mark_intro_seen(user_id, "verbs_intro")
+            kb = _menu_kb([[InlineKeyboardButton("▶ Дальше", callback_data="verbs_menu")]])
+            await update.callback_query.edit_message_text(
+                VERB_INTRO_TEXT, reply_markup=kb, parse_mode="Markdown"
+            )
+        else:
+            await _show_verbs_menu(update, context)
         return
+
+    if data == "verbs_menu":
+        await update.callback_query.answer()
+        await _show_verbs_menu(update, context)
+        return
+
+    if data.startswith("vrb_list_"):
+        await update.callback_query.answer()
+        page = int(data.split("_")[2])
+        await _show_verbs_list(update, context, page)
+        return
+
+    if data.startswith("vcard_"):
+        await update.callback_query.answer()
+        _, idx, page = data.split("_")
+        await _show_verb_card(update, context, int(idx), int(page))
+        return
+
+    # --- вход в модуль «Собери предложение» ---
     if data == "menu_sentence":
         await _show_intro_or_start(update, context, "sentence_intro", SENTENCE_INTRO_TEXT, "sent_start")
         return
