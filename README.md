@@ -1,201 +1,102 @@
-﻿# Иврит-бот для Telegram (@hebrewVO_bot)
+﻿# Hebrew Learning Telegram Bot ([@hebrewVO_bot](https://t.me/hebrewVO_bot))
 
-Интерактивный Telegram-бот для изучения **иврита с нуля**: алфавит, слова, корни, глаголы, предложения, диалоги и грамматика.
+A Telegram bot for learning **Hebrew from scratch**: alphabet, words, roots, verbs, sentences and everyday dialogues.
+Russian-speaking learners are the target audience, so the bot's interface is in Russian.
 
-> **Статус:** рабочий проект, бот запущен и доступен в Telegram.
-
----
-
-## ✨ Возможности
-
-**Маршрут обучения:** 🔤 буквы → 📚 слова и корни → 🏛 части речи → 🗣 речь
-
-- **🔤 Алфавит и буквы**: 31 буква с озвучкой, письменные формы, квизы, «Соседи», «Сосчитай буквы»
-- **📚 Слова и корни**: «Собери слово» (274 слова), каталог корней (39), поиск корня в слове
-- **🏛 Глаголы**: 25 глаголов, тренировка спряжения по местоимениям (5 вопросов), карточки глаголов
-- **🗣 Речь**: 6 диалогов для выживания (недельный цикл, озвучка, перевод), «Собери предложение» (22 упражнения)
-- **📌 Важно**: короткие памятки — чтение, словообразование, глаголы, предложения
-- **Прогресс**: очки, серии (streak) — всё в SQLite
+> **Status:** live in Telegram, used by real learners.
+> This is also my QA portfolio project: tests, test strategy and CI are developed here step by step.
 
 ---
 
-## 🚀 Быстрый старт
+## Features
 
-### 1. Клонировать репозиторий
+**Learning path:** letters → words & roots → parts of speech → speech
+
+- **Alphabet:** 31 letters with audio, handwritten forms, quizzes
+- **Words & roots:** "Build a word" (274 words), root catalog (39 roots), root search inside a word
+- **Verbs:** 25 verbs, present-tense conjugation drills
+- **Speech:** 6 survival dialogues (weekly cycle, audio, translation), "Build a sentence" (22 exercises)
+- **Progress:** points and streaks stored in SQLite
+
+---
+
+## Quick start
 
 ```bash
 git clone https://github.com/VashkevichO/hebrew-bot.git
 cd hebrew-bot
-```
-
-### 2. Установить зависимости
-
-```bash
+python -m venv .venv
+# Windows: .venv\Scripts\activate   |   macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-```
-
-### 3. Настроить токен
-
-Создайте файл `.env` из шаблона:
-
-```bash
-cp .env.example .env
-```
-
-Получите токен у [@BotFather](https://t.me/BotFather) и вставьте его в `.env`:
-
-```
-BOT_TOKEN=ваш_токен_от_botfather
-```
-
-### 4. Запустить бота
-
-```bash
+cp .env.example .env          # then put your BOT_TOKEN from @BotFather into .env
 python bot.py
 ```
 
 ---
 
-## 🎭 Диалоги
+## Tests
 
-Недельный цикл: каждый понедельник бот показывает новый диалог. Отсчёт от `EPOCH = 2026-09-14`.
+**60 automated tests (pytest)**, all in `tests/`:
 
-**Команды:**
-- `/dialogue_today` — диалог этой недели
-- `/dialogue` — случайный диалог
+| File | What it covers |
+|---|---|
+| `test_roots.py` | Root search in words and texts: final letters (ם→מ), vowel letters ו/י, prefixes, stop words, false positives |
+| `test_verbs_sentences.py` | Verb conjugation, sentence exercises, reference sections |
+| `test_dialogues.py` | Dialogue catalog, weekly cycle, SQLite tables |
 
-**Формат данных** — `data/dialogues.json`:
+Run them:
 
-```json
-{
-  "id": "d01",
-  "category": "знакомство",
-  "title_ru": "Приветствие",
-  "lines": [
-    {
-      "who": "a",
-      "ru": "Привет! Как дела?",
-      "variants": [
-        { "he": "שלום! מה נשמע?" }
-      ]
-    }
-  ]
-}
+```bash
+pytest -v
 ```
 
-- `who` — роль: `a` / `b`
-- `variants` — варианты одной реплики (женский/мужской род, альтернативы)
-- `he` — текст на иврите (без огласовок); `note` — пояснение к варианту
+Testing approach:
+- **Data-driven tests** with `@pytest.mark.parametrize` — positive, negative and boundary cases in one table
+- **Isolated database:** each test gets its own temporary SQLite DB through a fixture (`tmp_path` + `monkeypatch`), so tests never touch real user data
+- **Smoke check** of data files and audio paths: `python scripts/tests.py` (needs generated audio assets)
 
-**Как добавлять новые диалоги:** добавить объект в массив `dialogues`. Номер недели = `неделя % len(dialogues)`, так что новые диалоги автоматически попадают в цикл.
-
-**Озвучка:** `python generate_dialogues_audio.py` — генерирует mp3 (голос Hila, кэш по md5 в `assets/sounds/`).
+Planned: API tests for the Telegram Bot API, LLM evaluation tests, CI with GitHub Actions.
 
 ---
 
-## 🌱 Корни
+## How root search works
 
-Поиск корней работает по **подпоследовательности**, а не по подстроке: буквы корня идут в слове по порядку, между ними допускаются вставные `ו/י` (как `ה.ל.ך` → `הולך`). Служебные слова и частые заимствования отсекаются стоп-списком.
-
-**Команды:**
-- `/root <корень|слово>` — карточка корня (например, `/root שלום` или `/root ש.ל.ם`)
-- Кнопка «🌱» под диалогом — корни, найденные в тексте диалога
-
-**Формат данных** — `data/roots.json`:
-
-```json
-{
-  "root": "ש.ל.ם",
-  "meaning": "мир, целостность",
-  "words": [
-    { "he": "שלום", "ru": "мир / привет" },
-    { "he": "מספר", "ru": "число", "tts": "מִסְפָּר" }
-  ]
-}
-```
-
-Поле `tts` — огласовки для корректного произношения, когда письмо неоднозначно.
+A Hebrew root (e.g. `ה.ל.ך`) is searched as a **subsequence**, not a substring: root letters must appear in order, with only the vowel letters `ו/י` allowed between them (`הולך`, `שלום`). Up to two prefix letters are allowed (`נשמע` → `ש.מ.ע`). Final letter forms are normalized, and a stop list filters out function words and loanwords to avoid false matches.
 
 ---
 
-## 🗂 Структура проекта
+## Project structure
 
 ```
 hebrew-bot/
-├── bot.py                  # основной файл: команды, меню, викторины
-├── dialogue_handlers.py    # диалоги и корни (недельный цикл, карточки)
-├── training_handlers.py    # тренировки: глаголы, собери предложение
-├── utils/
-│   ├── logic.py            # генерация викторин, подсказок, мотивации
-│   ├── database.py         # SQLite: пользователи, прогресс, диалоги, флаги
-│   ├── dialogues.py        # каталог диалогов, недельный цикл (EPOCH)
-│   ├── roots.py            # каталог корней, поиск корня в слове/тексте
-│   ├── verbs.py            # глаголы: спряжение, генерация вопросов
-│   ├── sentences.py        # упражнения на предложения (проверка по шаблонам)
-│   ├── important.py          # справка: разделы и рендер таблиц
-│   └── tts.py              # озвучка текста через edge-tts
-├── data/
-│   ├── alphabet.json       # 31 буква: звук, название, произношение
-│   ├── words.json          # 274 слова уровня 1
-│   ├── dialogues.json      # диалоги (недельный цикл)
-│   ├── roots.json          # корни (39 шт)
-│   ├── verbs.json          # 25 глаголов с формами настоящего времени
-│   ├── sentence_exercises.json  # 22 упражнения «Собери предложение»
-│   └── important.json   # 4 раздела справки
-├── scripts/
-│   ├── tests.py            # smoke-тесты логики бота
-│   ├── test_dialogues.py   # pytest: БД диалогов + недельный цикл
-│   ├── test_roots.py       # pytest: поиск корней
-│   └── test_verbs_sentences.py  # pytest: глаголы/предложения/справка
-├── assets/
-│   ├── fonts/              # шрифт Gveret Levin (курсив, лицензия OFL)
-│   └── script/             # PNG письменных букв
-├── generate_audio.py       # генератор озвучки букв
-├── generate_audio_v2.py    # генератор озвучки слов
-├── generate_dialogues_audio.py  # генератор озвучки диалогов
-├── .env.example            # шаблон секретов (BOT_TOKEN, DONATE_URL)
-└── requirements.txt        # зависимости
+├── bot.py                 # entry point: commands, menus, quizzes
+├── dialogue_handlers.py   # dialogues and roots
+├── training_handlers.py   # verb and sentence drills
+├── utils/                 # business logic: roots, verbs, sentences, dialogues, database, TTS
+├── data/                  # JSON content: alphabet, words, roots, verbs, dialogues, exercises
+├── tests/                 # pytest tests
+├── scripts/               # smoke check and helper scripts
+├── generate_*.py          # audio generators (edge-tts)
+└── pytest.ini             # pytest configuration
 ```
 
 ---
 
-## 🛠 Технологии
+## Tech stack
 
-| Технология | Для чего |
-|---|---|
-| Python 3 | основной язык |
-| python-telegram-bot | работа с Telegram API |
-| SQLite | хранение пользователей и прогресса |
-| edge-tts | синтез речи (иврит) |
-| Pillow | генерация картинок письменных букв |
-| Gveret Levin (OFL) | шрифт курсивного иврита |
+Python 3 · python-telegram-bot · SQLite · edge-tts (Hebrew speech synthesis) · Pillow · pytest
 
 ---
 
-## 🧪 Тесты
+## Roadmap
 
-```bash
-# smoke-тесты логики бота
-python scripts/tests.py
-
-# все pytest (59 тестов)
-python -m pytest scripts/ -v
-```
+- **Quality:** Telegram Bot API tests, CI pipeline, test reports
+- **AI:** LLM-generated exercises with automated evaluation (accuracy, hallucinated words, safety)
+- **Learning:** spaced repetition, new dialogues, level-2 vocabulary
 
 ---
 
-## 🗺 Планы развития
+## License
 
-- Распознавание произношения (ASR) — проверка речи пользователя
-- Интервальные повторения (SRS) для запоминания слов
-- «Корень + модель (мишкáль) = значение» — разбор словообразования
-- Новые диалоги (партии 2, 3…), слова уровня 2
-- Раздел «Слабые глаголы» в справке
-- Очки за диалоги, челлендж «собери все», шеринг результата
-
----
-
-## ⚖️ Лицензия
-
-- Код: MIT
-- Шрифт Gveret Levin: лицензия SIL Open Font License (OFL)
+- Code: MIT
+- Gveret Levin font: SIL Open Font License (OFL)
